@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Expense Tracker (SEK)</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+* { box-sizing: border-box; }
+body { font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 0; background: #f0f2f5; color: #333; }
+.container { max-width: 900px; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.5rem; margin: 0 0 1rem; }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
+button, .btn { padding: 0.6rem 1rem; background: #0066cc; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 0.95rem; }
+button:hover { background: #0052a3; }
+button.secondary { background: #6c757d; }
+button.danger { background: #dc3545; }
+.card { background: white; border-radius: 10px; padding: 1rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+.totals { display: flex; gap: 1rem; flex-wrap: wrap; }
+.total-box { flex: 1; min-width: 140px; background: #e8f4fd; padding: 0.75rem; border-radius: 8px; text-align: center; }
+.total-box h3 { margin: 0 0 0.25rem; font-size: 0.85rem; color: #555; }
+.total-box .amount { font-size: 1.4rem; font-weight: bold; }
+table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+th, td { padding: 0.5rem; text-align: left; border-bottom: 1px solid #eee; }
+th { background: #f8f9fa; }
+.expense-row { cursor: pointer; }
+.expense-row:hover { background: #f0f7ff; }
+.form-group { margin-bottom: 0.75rem; }
+label { display: block; font-weight: 500; margin-bottom: 0.25rem; font-size: 0.9rem; }
+input, select, textarea { width: 100%; padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; font-size: 1rem; }
+.items-table input { width: 100%; padding: 0.25rem; }
+.chart-container { max-width: 400px; margin: 1rem auto; }
+.hidden { display: none; }
+.alert { padding: 0.75rem; border-radius: 6px; margin-bottom: 1rem; }
+.alert.warning { background: #fff3cd; color: #856404; }
+.alert.success { background: #d4edda; color: #155724; }
+.progress { height: 8px; background: #eee; border-radius: 4px; overflow: hidden; margin: 0.5rem 0; }
+.progress-bar { height: 100%; background: #0066cc; width: 0%; transition: width 0.3s; }
+@media (max-width: 600px) {
+  .totals { flex-direction: column; }
+  nav button { flex: 1; min-width: 120px; }
+  table { font-size: 0.8rem; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Expense Tracker (SEK)</h1>
+  <nav>
+    <button onclick="showDashboard()">Dashboard</button>
+    <button onclick="showAdd()">Add Receipt</button>
+    <button onclick="exportExcel()" class="secondary">Export Excel</button>
+    <button onclick="exportJSON()" class="secondary">Backup JSON</button>
+    <label class="btn secondary" style="display:inline-flex;align-items:center;cursor:pointer;">
+      Import JSON
+      <input type="file" id="importFile" accept=".json" onchange="importJSON(event)" style="display:none;">
+    </label>
+  </nav>
+  <div id="content"></div>
+</div>
+
+<script>
+const CATEGORIES = [
+  'Groceries', 'Eating out', 'Transport', 'Shopping', 'Subscriptions',
+  'Bills & utilities', 'Entertainment', 'Health', 'Travel', 'Other'
+];
+
+const SEED_EXPENSES = [
+  { date: '2026-12-16', merchant: 'XXL', description: 'MUFC jersey and Tiro 24 training shorts', amount: 884.00, currency: 'SEK', category: 'Shopping', source: 'seed' },
+  { date: '2026-12-22', merchant: 'benifyDeals Store', description: 'Bio & Kulturkortet digital vouchers, 4 pcs', amount: 500.00, currency: 'SEK', category: 'Entertainment', source: 'seed' },
+  { date: '2026-12-23', merchant: 'benifyDeals Store', description: 'Filmstaden popcorn and soft drink voucher', amount: 79.00, currency: 'SEK', category: 'Entertainment', source: 'seed' },
+  { date: '2026-12-26', merchant: 'Chess.com', description: 'Gold yearly membership, discounted', amount: 274.99, currency: 'SEK', category: 'Subscriptions', source: 'seed' },
+  { date: '2026-12-29', merchant: 'IKEA', description: 'Bathroom and household items', amount: 321.00, currency: 'SEK', category: 'Shopping', source: 'seed' },
+  { date: '2026-12-30', merchant: 'Lidl Ludvika', description: 'Groceries', amount: 622.00, currency: 'SEK', category: 'Groceries', source: 'seed',
+    items: [
+      { name: 'ESL Standardmjölk', subcategory: 'Dairy', qty: 8, unit: 'pcs', net: 77.40 },
+      { name: 'Donut Choklad', subcategory: 'Bakery', qty: 2, unit: 'pcs', net: 13.00 },
+      { name: 'Pain au chocolat', subcategory: 'Bakery', qty: 2, unit: 'pcs', net: 13.00 },
+      { name: 'Mild yoghurt 3%', subcategory: 'Dairy', qty: 1, unit: 'pcs', net: 17.91 },
+      { name: 'Babyspenat 250g', subcategory: 'Fruit & veg', qty: 1, unit: 'pcs', net: 17.91 },
+      { name: 'Melon Minivattenmelon', subcategory: 'Fruit & veg', qty: 1.836, unit: 'kg', net: 36.54 },
+      { name: 'Apotekarnes Julmust', subcategory: 'Drinks', qty: 2, unit: 'pcs', net: 29.80 },
+      { name: 'Pantflaska 3kr SE', subcategory: 'Deposit', qty: 2, unit: 'pcs', net: 6.00 },
+      { name: 'Daim Mandeltårta', subcategory: 'Sweets & snacks', qty: 3, unit: 'pcs', net: 143.70 },
+      { name: 'Miniglass mandel', subcategory: 'Sweets & snacks', qty: 2, unit: 'pcs', net: 87.80 },
+      { name: 'Potatischips salta', subcategory: 'Sweets & snacks', qty: 1, unit: 'pcs', net: 22.90 },
+      { name: 'Rulltårta kakao-va', subcategory: 'Sweets & snacks', qty: 3, unit: 'pcs', net: 62.82 },
+      { name: 'Nutella', subcategory: 'Sweets & snacks', qty: 1, unit: 'pcs', net: 38.90 },
+      { name: 'Litchi', subcategory: 'Fruit & veg', qty: 0.790, unit: 'kg', net: 39.42 },
+      { name: 'Aubergine', subcategory: 'Fruit & veg', qty: 1, unit: 'pcs', net: 14.90 }
+    ]
+  },
+  { date: '2026-12-06', merchant: 'Amazon.se', description: 'Refund: Philips LED bulb', amount: -92.11, currency: 'SEK', category: 'Shopping', source: 'seed' }
+];
+
+let expenses = [];
+let currentMonth = '2026-12';
+let currentChart = null;
+
+function uuid() {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+    const r = Math.random() * 16 | 0;
+    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+function loadData() {
+  const raw = localStorage.getItem('expenseTrackerData');
+  if (raw) {
+    try { expenses = JSON.parse(raw); } catch (e) { expenses = []; }
+  }
+}
+
+function saveData() {
+  localStorage.setItem('expenseTrackerData', JSON.stringify(expenses));
+}
+
+function seedIfEmpty() {
+  if (expenses.length === 0) {
+    expenses = SEED_EXPENSES.map(e => ({ ...e, id: uuid() }));
+    saveData();
+  }
+}
+
+function getMonths() {
+  const months = new Set(expenses.map(e => e.date.slice(0, 7)));
+  return Array.from(months).sort().reverse();
+}
+
+function showDashboard() {
+  const months = getMonths();
+  if (!months.includes(currentMonth) && months.length) currentMonth = months[0];
+
+  const filtered = expenses.filter(e => e.date.startsWith(currentMonth) && e.currency === 'SEK');
+  const total = filtered.reduce((s, e) => s + e.amount, 0);
+
+  let html = `
+    <div class="card">
+      <div class="form-group">
+        <label>Month</label>
+        <select id="monthSelect" onchange="currentMonth=this.value; showDashboard()">
+          ${months.map(m => `<option value="${m}" ${m===currentMonth?'selected':''}>${m}</option>`).join('')}
+        </select>
+      </div>
+      <div class="totals">
+        <div class="total-box"><h3>Total (SEK)</h3><div class="amount">${total.toFixed(2)} kr</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Spending by category</h3>
+      <div class="chart-container"><canvas id="categoryChart"></canvas></div>
+    </div>
+    <div class="card">
+      <h3>Purchases</h3>
+      <table>
+        <thead><tr><th>Date</th><th>Merchant</th><th>Amount</th><th>Category</th></tr></thead>
+        <tbody>
+          ${filtered.sort((a,b)=>b.date.localeCompare(a.date)).map(e => `
+            <tr class="expense-row" onclick="showDetail('${e.id}')">
+              <td>${e.date}</td>
+              <td>${e.merchant}</td>
+              <td>${e.amount.toFixed(2)} kr</td>
+              <td>${e.category}</td>
+            </tr>`).join('')}
+        </tbody>
+      </table>
+      ${filtered.length === 0 ? '<p>No expenses this month.</p>' : ''}
+    </div>
+  `;
+  document.getElementById('content').innerHTML = html;
+  renderChart(filtered);
+}
+
+function renderChart(sekExpenses) {
+  const ctx = document.getElementById('categoryChart');
+  if (!ctx) return;
+  if (currentChart) currentChart.destroy();
+
+  const byCat = {};
+  CATEGORIES.forEach(c => byCat[c] = 0);
+  sekExpenses.forEach(e => {
+    if (byCat[e.category] !== undefined) byCat[e.category] += e.amount;
+  });
+  const labels = Object.keys(byCat).filter(k => byCat[k] !== 0);
+  const data = labels.map(k => Math.abs(byCat[k]));
+
+  currentChart = new Chart(ctx, {
+    type: 'pie',
+    data: {
+      labels,
+      datasets: [{
+        data,
+        backgroundColor: ['#007bff','#28a745','#ffc107','#dc3545','#6f42c1','#fd7e14','#20c997','#e83e8c','#6c757d','#17a2b8']
+      }]
+    },
+    options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+  });
+}
+
+function showDetail(id) {
+  const e = expenses.find(x => x.id === id);
+  if (!e) return;
+  let itemsHtml = '';
+  if (e.items && e.items.length) {
+    itemsHtml = `
+      <h4>Line items</h4>
+      <table>
+        <thead><tr><th>Item</th><th>Qty</th><th>Net</th></tr></thead>
+        <tbody>
+          ${e.items.map(i => `<tr>
+            <td>${i.name} <small>(${i.subcategory||''})</small></td>
+            <td>${i.qty} ${i.unit||''}</td>
+            <td>${(i.net||0).toFixed(2)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+  }
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <button onclick="showDashboard()" class="secondary">← Back</button>
+      <h2>${e.merchant}</h2>
+      <p><strong>Date:</strong> ${e.date}</p>
+      <p><strong>Amount:</strong> ${e.amount.toFixed(2)} kr</p>
+      <p><strong>Category:</strong> ${e.category}</p>
+      <p>${e.description || ''}</p>
+      ${itemsHtml}
+      ${e.receiptImage ? `<img src="${e.receiptImage}" style="max-width:100%;border-radius:8px;margin-top:1rem;">` : ''}
+      <p style="margin-top:1rem;"><button class="danger" onclick="deleteExpense('${e.id}')">Delete</button></p>
+    </div>
+  `;
+}
+
+function deleteExpense(id) {
+  if (confirm('Delete this expense?')) {
+    expenses = expenses.filter(e => e.id !== id);
+    saveData();
+    showDashboard();
+  }
+}
+
+function showAdd() {
+  document.getElementById('content').innerHTML = `
+    <div class="card">
+      <h2>Add a receipt</h2>
+      <p>Upload a clear photo of a Swedish receipt. OCR works best with good lighting and a straight photo. You can always correct or delete bad lines afterwards.</p>
+      <div class="form-group">
+        <label>Receipt image</label>
+        <input type="file" id="receiptFile" accept="image/*" onchange="processReceipt(this.files[0])">
+      </div>
+      <div id="ocrProgress" class="hidden">
+        <div class="progress"><div class="progress-bar" id="ocrBar"></div></div>
+        <p id="ocrStatus">Reading receipt…</p>
+      </div>
+      <div id="reviewForm" class="hidden"></div>
+    </div>
+  `;
+}
+
+async function processReceipt(file) {
+  if (!file) return;
+  const progress = document.getElementById('ocrProgress');
+  const bar = document.getElementById('ocrBar');
+  const status = document.getElementById('ocrStatus');
+  progress.classList.remove('hidden');
+  status.textContent = 'Starting OCR…';
+
+  try {
+    const worker = await Tesseract.createWorker('eng+swe', 1, {
+      logger: m => {
+        if (m.status === 'recognizing text') {
+          bar.style.width = Math.round(m.progress * 100) + '%';
+          status.textContent = `Reading text… ${Math.round(m.progress * 100)}%`;
+        }
+      }
+    });
+    // Better page segmentation for receipts
+    await worker.setParameters({
+      tessedit_pageseg_mode: '6', // Assume a single uniform block of text
+      preserve_interword_spaces: '1'
+    });
+    const { data: { text } } = await worker.recognize(file);
+    await worker.terminate();
+
+    const imgData = await downscaleImage(file);
+    const parsed = parseReceiptText(text);
+    showReview(parsed, imgData, text);
+  } catch (err) {
+    status.textContent = 'OCR failed. Enter the details manually.';
+    showReview({ merchant: '', date: new Date().toISOString().slice(0,10), amount: 0, category: 'Groceries', items: [], rawText: '' }, null, '');
+  }
+  progress.classList.add('hidden');
+}
+
+function downscaleImage(file) {
+  return new Promise(resolve => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const max = 1000;
+      let w = img.width, h = img.height;
+      if (w > h) { if (w > max) { h *= max/w; w = max; } }
+      else { if (h > max) { w *= max/h; h = max; } }
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/jpeg', 0.75));
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+}
+
+function parseReceiptText(text) {
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  let merchant = 'Unknown';
+  let date = new Date().toISOString().slice(0, 10);
+  let total = 0;
+  const items = [];
+
+  // Detect common Swedish merchants
+  const merchantPatterns = [
+    [/biltema/i, 'Biltema'],
+    [/lidl/i, 'Lidl'],
+    [/ica/i, 'ICA'],
+    [/coop/i, 'Coop'],
+    [/willys/i, 'Willys'],
+    [/hemköp/i, 'Hemköp'],
+    [/ikea/i, 'IKEA'],
+    [/xxl/i, 'XXL']
+  ];
+  for (const line of lines) {
+    for (const [pat, name] of merchantPatterns) {
+      if (pat.test(line)) { merchant = name; break; }
+    }
+    if (merchant !== 'Unknown') break;
+  }
+
+  // Extract date (YYYY-MM-DD or DD.MM.YYYY)
+  for (const line of lines) {
+    let dateMatch = line.match(/(\d{4}-\d{2}-\d{2})/);
+    if (dateMatch) {
+      date = dateMatch[1];
+      break;
+    }
+    dateMatch = line.match(/(\d{2})\.(\d{2})\.(\d{4})/);
+    if (dateMatch) {
+      date = `${dateMatch[3]}-${dateMatch[2]}-${dateMatch[1]}`;
+      break;
+    }
+  }
+
+  // Better total detection – prefer explicit "Totalt XXX,XX SEK"
+  for (const line of lines) {
+    if (/totalt|att betala|summa/i.test(line) && /sek|kr/i.test(line)) {
+      const nums = line.match(/[\d.,]+/g);
+      if (nums && nums.length) {
+        const val = parseFloat(nums[nums.length - 1].replace(/\s/g,'').replace(',','.'));
+        if (val > 10 && val < 100000) total = val;
+      }
+    }
+  }
+  // Fallback total
+  if (total === 0) {
+    for (const line of lines) {
+      if (/totalt|att betala|summa|kort/i.test(line)) {
+        const nums = line.match(/[\d.,]+/g);
+        if (nums) {
+          for (const n of nums) {
+            const val = parseFloat(n.replace(/\s/g,'').replace(',','.'));
+            if (val > 10 && val < 100000) total = Math.max(total, val);
+          }
+        }
+      }
+    }
+  }
+
+  // Stronger ignore patterns (VAT section, payment, store info, etc.)
+  const ignorePatterns = /rabatt|pant|total|betala|summa|moms|vat|netto|brutto|kort|term|kvittonr|därav|antal|varor|org|nr:|sek$|kr$|%|terminal|ref:|auth|godkänd|köp|visa|kontokort|butik|tvr:|aid:|tsi:|kassa|öppettider|välkommen|du betjänades|själv|start|slut|sparakvitto|låga priser|plus-nummer|mottaget|kontaktlös|tillbaka|period|resp|handelsban|organisationsnr|telefonnummer|öppet köp|garanti/i;
+
+  let lastItem = null;
+  for (const line of lines) {
+    if (ignorePatterns.test(line)) continue;
+    if (line.length < 5) continue;
+    if (/^\d+[,.]\d+/.test(line) && !/[a-zA-ZåäöÅÄÖ]/.test(line)) continue; // pure number lines
+
+    // Weight-based: "1,417kg*77,90kr/kg    110,38" or similar
+    const weightMatch = line.match(/^([\d.,]+)\s*kg\s*\*\s*([\d.,]+)\s*kr\s*\/\s*kg\s+([\d.,]+)\s*$/i);
+    if (weightMatch && lastItem) {
+      const qty = parseFloat(weightMatch[1].replace(',','.'));
+      const net = parseFloat(weightMatch[3].replace(',','.'));
+      if (net > 0) {
+        lastItem.qty = qty;
+        lastItem.unit = 'kg';
+        lastItem.net = net;
+      }
+      continue;
+    }
+
+    // Biltema-style: "1 * 149.00" on its own line (price is usually on next or same)
+    // or combined "1 * 149.00    149.00"
+    const biltemaQty = line.match(/^(\d+)\s*\*\s*([\d.,]+)\s*(?:([\d.,]+))?$/);
+    if (biltemaQty && lastItem) {
+      const qty = parseInt(biltemaQty[1]);
+      const net = parseFloat((biltemaQty[3] || biltemaQty[2]).replace(',','.'));
+      if (net > 0) {
+        lastItem.qty = qty;
+        lastItem.net = net;
+      }
+      continue;
+    }
+
+    // Willys-style: "4st*11,90"
+    const qtyMatch = line.match(/(.+?)\s+(\d+)st\s*\*\s*([\d.,]+)\s+([\d.,]+)\s*$/i);
+    if (qtyMatch) {
+      const name = qtyMatch[1].trim();
+      const qty = parseInt(qtyMatch[2]);
+      const net = parseFloat(qtyMatch[4].replace(',','.'));
+      if (name.length > 2 && net > 0 && net < 5000) {
+        items.push({ name, qty, unit: 'pcs', net });
+        lastItem = items[items.length - 1];
+      }
+      continue;
+    }
+
+    // Regular item: name ... price (strip leading product codes)
+    const priceMatch = line.match(/(.+?)\s+([\d.,]+)\s*$/);
+    if (priceMatch) {
+      let name = priceMatch[1].trim().replace(/^\d{4,6}\s+/, ''); // remove Biltema-style codes
+      const priceStr = priceMatch[2].replace(',','.');
+      const price = parseFloat(priceStr);
+      if (name.length > 2 && price > 0 && price < 5000 && /[a-zA-ZåäöÅÄÖ]/.test(name)) {
+        items.push({ name, qty: 1, unit: 'pcs', net: price });
+        lastItem = items[items.length - 1];
+      }
+    }
+  }
+
+  if (total === 0 && items.length) {
+    total = items.reduce((s, i) => s + i.net, 0);
+  }
+
+  return { merchant, date, amount: total || 0, category: 'Groceries', items, rawText: text };
+}
+
+function showReview(parsed, imgData, rawText) {
+  const form = document.getElementById('reviewForm');
+  form.classList.remove('hidden');
+  window._pendingImage = imgData;
+  window._pendingItems = parsed.items || [];
+
+  form.innerHTML = `
+    <h3>Review and correct</h3>
+    ${rawText ? `<details><summary>Raw OCR text (click to expand)</summary><pre style="white-space:pre-wrap;font-size:0.75rem;background:#f8f9fa;padding:0.5rem;max-height:200px;overflow:auto;">${rawText.replace(/</g,'<')}</pre></details>` : ''}
+    <div class="form-group"><label>Merchant</label><input id="rMerchant" value="${parsed.merchant||''}"></div>
+    <div class="form-group"><label>Date</label><input id="rDate" type="date" value="${parsed.date||''}"></div>
+    <div class="form-group"><label>Category</label>
+      <select id="rCategory">${CATEGORIES.map(c=>`<option ${c===parsed.category?'selected':''}>${c}</option>`).join('')}</select>
+    </div>
+    <div class="form-group"><label>Total amount (SEK)</label><input id="rAmount" type="number" step="0.01" value="${(parsed.amount||0).toFixed(2)}"></div>
+    <div class="form-group"><label>Description</label><input id="rDesc" value=""></div>
+    <h4>Line items (delete the bad ones)</h4>
+    <p><button type="button" onclick="clearAllItems()" class="secondary">Clear all items</button></p>
+    <div id="itemsEditor"></div>
+    <button type="button" onclick="addItemRow()" class="secondary">Add item</button>
+    <p id="totalCheck" class="alert warning"></p>
+    <button onclick="saveReviewed()">Save expense</button>
+  `;
+  renderItemsEditor();
+  checkTotal();
+}
+
+function renderItemsEditor() {
+  const div = document.getElementById('itemsEditor');
+  div.innerHTML = `
+    <table class="items-table">
+      <thead><tr><th>Name</th><th>Qty</th><th>Net</th><th></th></tr></thead>
+      <tbody>
+        ${window._pendingItems.map((it, idx) => `
+          <tr>
+            <td><input value="${(it.name||'').replace(/"/g,'"')}" onchange="window._pendingItems[${idx}].name=this.value"></td>
+            <td><input type="number" step="0.001" value="${it.qty||1}" onchange="window._pendingItems[${idx}].qty=+this.value" style="width:60px"></td>
+            <td><input type="number" step="0.01" value="${(it.net||0).toFixed(2)}" onchange="window._pendingItems[${idx}].net=+this.value; checkTotal()" style="width:80px"></td>
+            <td><button type="button" class="danger" onclick="removeItem(${idx})">×</button></td>
+          </tr>`).join('')}
+      </tbody>
+    </table>`;
+}
+
+function addItemRow() {
+  window._pendingItems.push({ name: '', qty: 1, unit: 'pcs', net: 0 });
+  renderItemsEditor();
+}
+
+function removeItem(idx) {
+  window._pendingItems.splice(idx, 1);
+  renderItemsEditor();
+  checkTotal();
+}
+
+function clearAllItems() {
+  if (confirm('Clear all line items?')) {
+    window._pendingItems = [];
+    renderItemsEditor();
+    checkTotal();
+  }
+}
+
+function checkTotal() {
+  const itemsSum = (window._pendingItems || []).reduce((s, i) => s + (i.net || 0), 0);
+  const total = parseFloat(document.getElementById('rAmount')?.value || 0);
+  const el = document.getElementById('totalCheck');
+  if (!el) return;
+  if (Math.abs(itemsSum - total) > 1 && itemsSum > 0) {
+    el.textContent = `Items sum to ${itemsSum.toFixed(2)} kr but total is ${total.toFixed(2)} kr. Delete bad rows or adjust.`;
+    el.className = 'alert warning';
+  } else if (itemsSum > 0) {
+    el.textContent = 'Totals look consistent.';
+    el.className = 'alert success';
+  } else {
+    el.textContent = 'No line items yet (optional).';
+    el.className = 'alert';
+  }
+}
+
+function saveReviewed() {
+  const exp = {
+    id: uuid(),
+    date: document.getElementById('rDate').value,
+    merchant: document.getElementById('rMerchant').value || 'Unknown',
+    description: document.getElementById('rDesc').value,
+    amount: parseFloat(document.getElementById('rAmount').value) || 0,
+    currency: 'SEK',
+    category: document.getElementById('rCategory').value,
+    items: window._pendingItems || [],
+    receiptImage: window._pendingImage || null,
+    source: 'upload'
+  };
+  expenses.push(exp);
+  saveData();
+  alert('Saved!');
+  showDashboard();
+}
+
+function exportExcel() {
+  const wb = XLSX.utils.book_new();
+  const expensesSheet = expenses.filter(e => e.currency === 'SEK').map(e => ({
+    Date: e.date, Merchant: e.merchant, Description: e.description,
+    Amount: e.amount, Category: e.category
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(expensesSheet), 'Expenses');
+
+  const byCat = {};
+  expenses.filter(e => e.currency === 'SEK').forEach(e => {
+    byCat[e.category] = (byCat[e.category] || 0) + e.amount;
+  });
+  const catSheet = Object.entries(byCat).map(([k,v]) => ({ Category: k, Total_SEK: v }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(catSheet), 'By category');
+
+  const allItems = [];
+  expenses.filter(e => e.currency === 'SEK').forEach(e => {
+    (e.items || []).forEach(i => {
+      allItems.push({
+        Date: e.date, Merchant: e.merchant, Item: i.name,
+        Qty: i.qty, Net: i.net
+      });
+    });
+  });
+  if (allItems.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(allItems), 'Receipt items');
+
+  XLSX.writeFile(wb, `expenses_${currentMonth}.xlsx`);
+}
+
+function exportJSON() {
+  const blob = new Blob([JSON.stringify(expenses, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'expense-backup.json';
+  a.click();
+}
+
+function importJSON(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (Array.isArray(data)) {
+        expenses = data;
+        saveData();
+        alert('Imported successfully');
+        showDashboard();
+      }
+    } catch (e) { alert('Invalid JSON'); }
+  };
+  reader.readAsText(file);
+}
+
+// Init
+loadData();
+seedIfEmpty();
+showDashboard();
+</script>
+</body>
+</html>
